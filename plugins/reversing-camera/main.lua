@@ -234,7 +234,7 @@ end
 local function show(what)
   if shown.live == what then return end
   shown.live, shown.sensors = what, nil
-  camera(what and 15 or 0)
+  camera(what and 12 or 0)
   if not what then
     for _, id in ipairs({ "picture", "corner", "bus", "dim", "digits" }) do omsi.mesh.remove(id) end
     for k = 1, 4 do
