@@ -1,9 +1,9 @@
 -- lua5.4 tests/traffic-offences.lua: drives the plugin with a game made of a few tables.
 package.path = "plugins/traffic-offences/?.lua;" .. package.path
-local tick, handlers, game, seen, timers, panels
+local tick, handlers, game, seen, timers, panels, language, first_frame
 
 local function start()
-  handlers, seen, timers, panels = {}, {}, {}, {}
+  handlers, seen, timers, panels, language = {}, {}, {}, {}, nil
   game = { x = 0, heading = 0, speed = 0, sun = 40, lights = 0, indicator = "off", lane = nil,
     vars = { lights_sw_blinker = 0, lights_abbl = 0 } }
   omsi = {
@@ -19,11 +19,16 @@ local function start()
     position = function() return game.x, 0, 0, game.heading end,
     var = function(n) if n == "Velocity" then return game.speed end return game.vars[n] end,
     duty = { active = function() return false end },
-    game = { settings = function() return { ui_language = "en" } end },
+    after = function(_, fn) first_frame = fn end,
+    game = { settings = function() return { ui_language = language } end },
     world = { sun_altitude = function() return game.sun end },
     bus = { lane = function() return game.lane end, track = function() end,
       indicator = function() return game.indicator end, headlights = function() return game.lights end },
     ui = { set_menu_item = function() end,
+      set_trip_summary = function(_, rows)
+        panels.summary = {}
+        for i, r in ipairs(rows) do panels.summary[i] = r[1] .. ": " .. r[2] end
+      end,
       set = function(id, p)
         if id == "card" and not panels.card then seen[#seen + 1] = p end
         for _, c in ipairs(id == "sign" and p.children or {}) do
@@ -113,4 +118,10 @@ start() handlers.red_light(30) assert(panels.flash.background == "#FFFFFFF0", "a
 turn("left", 290) assert(not panels.flash, "no camera for the indicator")
 start() drive(500, 57, road(47)) assert(panels.sign.children[1].src == "signs/limit.png", "a limit without a sign of its own")
 start() handlers.menu_item("record") handlers.red_light(30) assert(panels.record, "the record is open")
+start() handlers.red_light(30) handlers.red_light(30) drive(500, 70, road()) handlers.trip_done()
+assert(table.concat(panels.summary, ", ") == "Offences in all: 3: 405 €, Speeding × 1: 135 €, Red light × 2: 270 €")
+handlers.trip_done() assert(table.concat(panels.summary, ", ") == "No offence: 0 €", "the next trip starts from nothing")
+handlers.menu_item("record") assert(panels.record, "the record of the duty stays")
+start() language = "fr" first_frame() handlers.red_light(30) handlers.trip_done()
+assert(panels.summary[2] == "Feu rouge grillé × 1: 135 €", "the game's language: " .. panels.summary[2])
 print("traffic-offences: all right")

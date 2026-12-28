@@ -1,6 +1,6 @@
 local TEXTS = {
   en = {
-    title = "Traffic offences", total = "Fines", none = "No offence",
+    title = "Traffic offences", total = "Fines", in_all = "Offences in all: %d", none = "No offence",
     tolerance = "Speed tolerance (km/h)", only_on_duty = "Only while on a duty",
     flash = "Camera flash when caught speeding or at a red light",
     speeding = "Speeding",
@@ -11,7 +11,7 @@ local TEXTS = {
     headlights = "No headlights", headlights_text = "Driving in the dark",
   },
   fr = {
-    title = "Infractions routières", total = "Amendes", none = "Aucune infraction",
+    title = "Infractions routières", total = "Amendes", in_all = "Infractions au total : %d", none = "Aucune infraction",
     tolerance = "Tolérance de vitesse (km/h)", only_on_duty = "Seulement pendant un service",
     flash = "Flash du radar (vitesse et feu rouge)",
     speeding = "Excès de vitesse",
@@ -22,7 +22,7 @@ local TEXTS = {
     headlights = "Feux éteints", headlights_text = "Conduite de nuit sans feux",
   },
   de = {
-    title = "Verkehrsverstöße", total = "Bußgelder", none = "Kein Verstoß",
+    title = "Verkehrsverstöße", total = "Bußgelder", in_all = "Verstöße insgesamt: %d", none = "Kein Verstoß",
     tolerance = "Geschwindigkeitstoleranz (km/h)", only_on_duty = "Nur während eines Dienstes",
     flash = "Blitzer (Geschwindigkeit und rote Ampel)",
     speeding = "Zu schnell",
@@ -33,4 +33,4 @@ local TEXTS = {
     headlights = "Ohne Licht", headlights_text = "Fahrt im Dunkeln ohne Licht",
   },
 }
-return TEXTS[omsi.game.settings().ui_language] or TEXTS.en
+return TEXTS

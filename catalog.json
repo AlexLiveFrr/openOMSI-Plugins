@@ -177,17 +177,17 @@
       "min_game": "0.3.67",
       "picture": "cover.jpg",
       "official": true,
-      "bytes": 428528,
+      "bytes": 471337,
       "files": [
         {
           "path": "cover.jpg",
-          "size": 91848,
-          "sha256": "dda679a4e034e404d18e302a0f010fd6b8786453c6f2e00933ea3f86e8a701f0"
+          "size": 133863,
+          "sha256": "f069be0c2915c2baea17b7aa8a9f9ad5614b54f5bd75564ecc9e3378f326e761"
         },
         {
           "path": "main.lua",
-          "size": 10227,
-          "sha256": "e518ff17f82d3fc5bdbd915eda180312ef0f3d3f0cec00edd2e592328888e1f9"
+          "size": 10960,
+          "sha256": "6b07ed07d306f44766ac35ad26d92b958e1f5b037594be5009265ca8b53484a3"
         },
         {
           "path": "signs/headlights.png",
@@ -346,8 +346,8 @@
         },
         {
           "path": "texts.lua",
-          "size": 2031,
-          "sha256": "387bc5f22c8b480225db968d39725855d4efd24a80abf7e4a71985796069f47a"
+          "size": 2092,
+          "sha256": "d59c126f2d9ffcac997d848f7086c895f49b3374b9774b5b9d836e268046aac0"
         }
       ]
     }

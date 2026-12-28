@@ -1,11 +1,12 @@
 -- Traffic offences: speeding, red lights, stop signs, turns without the indicator and
 -- driving at night without headlights, each with a fine (the amounts of the French code).
-if not (omsi.bus and omsi.bus.lane) then
+if not (omsi.bus and omsi.bus.lane and omsi.ui.set_trip_summary) then
   omsi.message("Traffic offences needs openOMSI 0.3.67 or later")
   return
 end
 
-local tr = require("texts")
+local TEXTS = require("texts")
+local tr, settings
 
 local KINDS = {
   { key = "speeding", camera = true },
@@ -18,18 +19,25 @@ local KINDS = {
 -- The game's own thin glass, grey ink and the orange of a delay.
 local GLASS, WHITE, GREY, ORANGE = "#0C0D0FA3", "#FFFFFF", "#D4D4D9", "#FFB35C"
 
-local schema = {
-  { key = "tolerance", type = "number", label = tr.tolerance, default = 5, min = 0, max = 30, step = 1 },
-  { key = "only_on_duty", type = "bool", label = tr.only_on_duty, default = false },
-  { key = "flash", type = "bool", label = tr.flash, default = true },
-}
-for _, k in ipairs(KINDS) do
-  schema[#schema + 1] = { key = k.key, type = "bool", label = tr[k.key], default = true }
+local function set_up()
+  tr = TEXTS[omsi.game.settings().ui_language] or TEXTS.en
+  local schema = {
+    { key = "tolerance", type = "number", label = tr.tolerance, default = 5, min = 0, max = 30, step = 1 },
+    { key = "only_on_duty", type = "bool", label = tr.only_on_duty, default = false },
+    { key = "flash", type = "bool", label = tr.flash, default = true },
+  }
+  for _, k in ipairs(KINDS) do
+    schema[#schema + 1] = { key = k.key, type = "bool", label = tr[k.key], default = true }
+  end
+  settings = omsi.plugin.settings(schema, tr.title)
+  omsi.ui.set_menu_item("record", tr.title, "receipt_long")
 end
-local settings = omsi.plugin.settings(schema, tr.title)
+set_up()
+omsi.after(0, set_up)         -- the game tells its language only once it runs
 omsi.on("setting", function(key, value) settings[key] = value end)
 
 local record, total = {}, 0
+local trip = {}               -- the same since the last trip's end
 
 local function show_record()
   local rows = { { type = "text", text = tr.title, size = 15, weight = "bold", color = WHITE } }
@@ -61,26 +69,25 @@ local function show(on)
   open = on
   if on then show_record() else omsi.ui.remove("record") end
 end
-omsi.ui.set_menu_item("record", tr.title, "receipt_long")
 omsi.on("menu_item", function(id) if id == "record" then show(not open) end end)
 omsi.on("ui_click", function(panel) if panel == "record" then show(false) end end)
 
-local WIDTH, HEIGHT, SIGN, PAD, TOP = 360, 78, 56, 12, 78
+local WIDTH, HEIGHT, SIGN, PAD, TOP = 290, 62, 44, 9, 76
 local function draw_card(card, y)
   local function line(...)
-    return { type = "row", gap = 0, children = { { type = "space", size = SIGN + 14 }, ... } }
+    return { type = "row", gap = 0, children = { { type = "space", size = SIGN + 11 }, ... } }
   end
-  local fine = { type = "text", text = card.fine .. " €", size = 18, weight = "bold", color = ORANGE }
+  local fine = { type = "text", text = card.fine .. " €", size = 15, weight = "bold", color = ORANGE }
   omsi.ui.set("card", {
     anchor = "top", y = y, width = WIDTH, padding = PAD, gap = 0, radius = 10, background = GLASS,
     children = card.speed and {
-      line({ type = "text", text = card.title, size = 13, color = GREY, grow = true, wrap = false }),
-      line({ type = "text", text = card.speed, size = 28, weight = "bold", color = WHITE, grow = true, wrap = false }, fine),
+      line({ type = "text", text = card.title, size = 11.5, color = GREY, grow = true, wrap = false }),
+      line({ type = "text", text = card.speed, size = 22, weight = "bold", color = WHITE, grow = true, wrap = false }, fine),
     } or {
-      { type = "space", size = 6 },
-      line({ type = "text", text = card.title, size = 18, weight = "bold", color = WHITE, grow = true, wrap = false }, fine),
-      line({ type = "text", text = card.text, size = 13, color = GREY, grow = true, wrap = false }),
-      { type = "space", size = 6 },
+      { type = "space", size = 4 },
+      line({ type = "text", text = card.title, size = 15, weight = "bold", color = WHITE, grow = true, wrap = false }, fine),
+      line({ type = "text", text = card.text, size = 11.5, color = GREY, grow = true, wrap = false }),
+      { type = "space", size = 4 },
     },
   })
   -- (a panel of its own: a row has no room for two lines beside a picture)
@@ -136,9 +143,12 @@ end
 local function offence(kind, sign, card)
   if not settings[kind.key] or (settings.only_on_duty and not omsi.duty.active()) then return end
   card.sign, card.title, card.fine = sign, tr[kind.key], card.fine or kind.fine
-  local r = record[kind.key] or { count = 0, fines = 0 }
-  record[kind.key] = r
-  r.count, r.fines, r.sign, total = r.count + 1, r.fines + card.fine, sign, total + card.fine
+  for _, list in ipairs({ record, trip }) do
+    local r = list[kind.key] or { count = 0, fines = 0 }
+    list[kind.key] = r
+    r.count, r.fines, r.sign = r.count + 1, r.fines + card.fine, sign
+  end
+  total = total + card.fine
   cards[#cards + 1] = card
   if #cards == 1 then next_card() end
   if kind.camera and settings.flash then camera_flash() end
@@ -254,10 +264,19 @@ end)
 omsi.on("vehicle", reset)
 
 omsi.on("duty_start", function()
-  record, total = {}, 0
+  record, trip, total = {}, {}, 0
   if open then show_record() end
 end)
-omsi.on("duty_end", function()
-  show(true)
-  omsi.after(10, function() show(false) end)
+omsi.on("trip_done", function()
+  local rows, count, fines = {}, 0, 0
+  for _, k in ipairs(KINDS) do
+    local r = trip[k.key]
+    if r then
+      rows[#rows + 1] = { ("%s × %d"):format(tr[k.key], r.count), r.fines .. " €" }
+      count, fines = count + r.count, fines + r.fines
+    end
+  end
+  table.insert(rows, 1, { count > 0 and tr.in_all:format(count) or tr.none, fines .. " €" })
+  omsi.ui.set_trip_summary(tr.title, rows)
+  trip = {}
 end)
