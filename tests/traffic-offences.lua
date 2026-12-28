@@ -1,9 +1,9 @@
 -- lua5.4 tests/traffic-offences.lua: drives the plugin with a game made of a few tables.
 package.path = "plugins/traffic-offences/?.lua;" .. package.path
-local tick, handlers, game, toasts, timers, panels
+local tick, handlers, game, seen, timers, panels
 
 local function start()
-  handlers, toasts, timers, panels = {}, {}, {}, {}
+  handlers, seen, timers, panels = {}, {}, {}, {}
   game = { x = 0, heading = 0, speed = 0, sun = 40, lights = 0, indicator = "off", lane = nil,
     vars = { lights_sw_blinker = 0, lights_abbl = 0 } }
   omsi = {
@@ -23,8 +23,14 @@ local function start()
     world = { sun_altitude = function() return game.sun end },
     bus = { lane = function() return game.lane end, track = function() end,
       indicator = function() return game.indicator end, headlights = function() return game.lights end },
-    ui = { toast = function(_, o) toasts[#toasts + 1] = o.title end, set_menu_item = function() end,
-      set = function(id, p) panels[id] = p end, remove = function(id) panels[id] = nil end,
+    ui = { set_menu_item = function() end,
+      set = function(id, p)
+        if id == "card" and not panels.card then seen[#seen + 1] = p end
+        for _, c in ipairs(id == "sign" and p.children or {}) do
+          assert(io.open("plugins/traffic-offences/" .. c.src), c.src)
+        end
+        panels[id] = p
+      end, remove = function(id) panels[id] = nil end,
       screen = function() return 1920, 1080, 1 end },
   }
   package.loaded.texts = nil
@@ -45,8 +51,26 @@ end
 local function road(limit) return { speed_limit = limit or 50, junction = false } end
 local function path(t) t.speed_limit, t.junction = 25, true return t end
 local function stand() game.speed = 0 tick() end
+-- Lets the cards and the flash run their time, one card after the other.
+local function pass()
+  for _ = 1, 1000 do
+    for i = 2, #timers do if timers[i] then timers[i]() end end
+  end
+end
+local function title(e)
+  if e.type == "text" then return e.text end
+  for _, c in ipairs(e.children or {}) do
+    local t = title(c)
+    if t then return t end
+  end
+end
 local function expect(name, ...)
-  local want, got = table.concat({ ... }, ", "), table.concat(toasts, ", ")
+  pass()
+  assert(not panels.card and not panels.sign and not panels.flash, name .. ": something stays on the screen")
+  local got = {}
+  for i, p in ipairs(seen) do got[i] = title(p) end
+  local want = table.concat({ ... }, ", ")
+  got = table.concat(got, ", ")
   assert(want == got, name .. ": wanted [" .. want .. "], got [" .. got .. "]")
 end
 
@@ -85,9 +109,8 @@ start() game.sun, game.vars = -10, {} drive(200, 40, road()) expect("a bus witho
 
 start() handlers.red_light(30) expect("red light", "Red light")
 start() drive(100, 40, road()) game.x = game.x + 500 drive(20, 20, road()) expect("moved by the game")
-assert(not panels.flash, "no flash without an offence")
-start() handlers.red_light(30) assert(panels.flash.background == "#FFFFFFF0", "a camera flashes")
-for _ = 1, 20 do if timers[2] then timers[2]() end end
-assert(not panels.flash and timers[2] == false, "the flash goes out")
+start() handlers.red_light(30) assert(panels.flash.background == "#FFFFFFF0", "a camera flashes") expect("and goes out", "Red light")
 turn("left", 290) assert(not panels.flash, "no camera for the indicator")
+start() drive(500, 57, road(47)) assert(panels.sign.children[1].src == "signs/limit.png", "a limit without a sign of its own")
+start() handlers.menu_item("record") handlers.red_light(30) assert(panels.record, "the record is open")
 print("traffic-offences: all right")

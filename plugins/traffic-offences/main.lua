@@ -8,12 +8,15 @@ end
 local tr = require("texts")
 
 local KINDS = {
-  { key = "speeding", icon = "speed", camera = true },
-  { key = "red_light", icon = "traffic", fine = 135, camera = true },
-  { key = "stop_sign", icon = "stop_circle", fine = 135 },
-  { key = "indicator", icon = "turn_right", fine = 35 },
-  { key = "headlights", icon = "wb_twilight", fine = 135 },
+  { key = "speeding", camera = true },
+  { key = "red_light", fine = 135, camera = true },
+  { key = "stop_sign", fine = 135 },
+  { key = "indicator", fine = 35 },
+  { key = "headlights", fine = 135 },
 }
+
+-- The game's own thin glass, grey ink and the orange of a delay.
+local GLASS, WHITE, GREY, ORANGE = "#0C0D0FA3", "#FFFFFF", "#D4D4D9", "#FFB35C"
 
 local schema = {
   { key = "tolerance", type = "number", label = tr.tolerance, default = 5, min = 0, max = 30, step = 1 },
@@ -29,20 +32,27 @@ omsi.on("setting", function(key, value) settings[key] = value end)
 local record, total = {}, 0
 
 local function show_record()
-  local rows = {}
+  local rows = { { type = "text", text = tr.title, size = 15, weight = "bold", color = WHITE } }
   for _, k in ipairs(KINDS) do
     local r = record[k.key]
-    if r then rows[#rows + 1] = { tr[k.key], tostring(r.count), r.fines .. " €" } end
+    if r then
+      rows[#rows + 1] = { type = "row", gap = 10, children = {
+        { type = "image", src = "signs/" .. r.sign .. ".png", width = 28, height = 28 },
+        { type = "text", text = tr[k.key], color = WHITE, grow = true, wrap = false },
+        { type = "text", text = "× " .. r.count, size = 13, color = GREY },
+        { type = "text", text = r.fines .. " €", weight = "bold", color = WHITE },
+      } }
+    end
   end
+  rows[#rows + 1] = { type = "divider", color = "#FFFFFF2E" }
+  rows[#rows + 1] = total == 0 and { type = "text", text = tr.none, size = 13, color = GREY }
+    or { type = "row", children = {
+      { type = "text", text = tr.total, size = 13, color = GREY, grow = true },
+      { type = "text", text = total .. " €", size = 18, weight = "bold", color = ORANGE },
+    } }
   omsi.ui.set("record", {
-    anchor = "top_left", x = 16, y = 60, width = 340, accent = "#FF5F57", clickable = true, grab = true,
-    children = {
-      { type = "text", text = tr.title, weight = "bold" },
-      #rows > 0 and { type = "table", columns = { tr.offence, tr.count, tr.fines }, rows = rows,
-        widths = { 3, 1, 1 }, aligns = { "left", "right", "right" } }
-        or { type = "text", text = tr.none },
-      { type = "text", text = tr.total:format(total), weight = "bold", align = "right" },
-    },
+    anchor = "top_left", x = 16, y = 60, width = 320, padding = 14, gap = 8, radius = 10,
+    background = GLASS, clickable = true, grab = true, children = rows,
   })
 end
 
@@ -54,6 +64,50 @@ end
 omsi.ui.set_menu_item("record", tr.title, "receipt_long")
 omsi.on("menu_item", function(id) if id == "record" then show(not open) end end)
 omsi.on("ui_click", function(panel) if panel == "record" then show(false) end end)
+
+local WIDTH, HEIGHT, SIGN, PAD, TOP = 360, 78, 56, 12, 78
+local function draw_card(card, y)
+  local function line(...)
+    return { type = "row", gap = 0, children = { { type = "space", size = SIGN + 14 }, ... } }
+  end
+  local fine = { type = "text", text = card.fine .. " €", size = 18, weight = "bold", color = ORANGE }
+  omsi.ui.set("card", {
+    anchor = "top", y = y, width = WIDTH, padding = PAD, gap = 0, radius = 10, background = GLASS,
+    children = card.speed and {
+      line({ type = "text", text = card.title, size = 13, color = GREY, grow = true, wrap = false }),
+      line({ type = "text", text = card.speed, size = 28, weight = "bold", color = WHITE, grow = true, wrap = false }, fine),
+    } or {
+      { type = "space", size = 6 },
+      line({ type = "text", text = card.title, size = 18, weight = "bold", color = WHITE, grow = true, wrap = false }, fine),
+      line({ type = "text", text = card.text, size = 13, color = GREY, grow = true, wrap = false }),
+      { type = "space", size = 6 },
+    },
+  })
+  -- (a panel of its own: a row has no room for two lines beside a picture)
+  omsi.ui.set("sign", {
+    anchor = "top", x = PAD + (SIGN - WIDTH) / 2, y = y + (HEIGHT - SIGN) / 2, width = SIGN,
+    padding = 0, radius = SIGN / 2, background = "#00000000",
+    children = { { type = "image", src = "signs/" .. card.sign .. ".png", width = SIGN, height = SIGN } },
+  })
+end
+
+local cards = {}
+local function next_card()
+  local card = cards[1]
+  if not card then return end
+  local age, timer = 0, nil
+  draw_card(card, TOP - 24)
+  timer = omsi.every(0.03, function()
+    age = age + 0.03
+    if age < 0.3 then return draw_card(card, TOP - 24 * math.max(0, 1 - age / 0.24) ^ 2) end
+    if age < (cards[2] and 3 or 7) then return end
+    omsi.cancel(timer)
+    omsi.ui.remove("sign")
+    omsi.ui.remove("card")
+    table.remove(cards, 1)
+    next_card()
+  end)
+end
 
 local flash
 local function camera_flash()
@@ -79,13 +133,14 @@ local function camera_flash()
   end)
 end
 
-local function offence(kind, text, fine)
+local function offence(kind, sign, card)
   if not settings[kind.key] or (settings.only_on_duty and not omsi.duty.active()) then return end
-  fine = fine or kind.fine
+  card.sign, card.title, card.fine = sign, tr[kind.key], card.fine or kind.fine
   local r = record[kind.key] or { count = 0, fines = 0 }
   record[kind.key] = r
-  r.count, r.fines, total = r.count + 1, r.fines + fine, total + fine
-  omsi.ui.toast(text .. "\n" .. tr.fine:format(fine), { title = tr[kind.key], icon = kind.icon, color = "#FF5F57", seconds = 7 })
+  r.count, r.fines, r.sign, total = r.count + 1, r.fines + card.fine, sign, total + card.fine
+  cards[#cards + 1] = card
+  if #cards == 1 then next_card() end
   if kind.camera and settings.flash then camera_flash() end
   if open then show_record() end
 end
@@ -123,7 +178,10 @@ local function speeding(lane, speed, dt)
   if over < 3 or limit_at < 6 or (caught and odometer - caught < 1000) then return end
   caught = odometer
   local by = speed - limit
-  offence(SPEEDING, tr.speeding_text:format(speed, limit), by >= 50 and 1500 or by < 20 and limit > 50 and 68 or 135)
+  local signed = limit % 5 == 0 and limit >= 10 and limit <= 130
+  offence(SPEEDING, signed and ("limit_%d"):format(limit) or "limit", {
+    speed = ("%.0f km/h"):format(speed), fine = by >= 50 and 1500 or by < 20 and limit > 50 and 68 or 135,
+  })
 end
 
 -- The bus's position is its middle: it stands at the line some metres before the lane begins.
@@ -133,7 +191,7 @@ local function stop_sign(lane)
   if not stop then return end
   if not stop.judged and odometer - stop.at >= 8 then
     stop.judged = true
-    if not halted or halted < stop.at - 20 then offence(STOP_SIGN, tr.stop_sign_text) end
+    if not halted or halted < stop.at - 20 then offence(STOP_SIGN, "stop_sign", { text = tr.stop_sign_text }) end
   elseif stop.judged and lane and not signed then
     stop = nil
   end
@@ -153,7 +211,7 @@ local function turning(lane, heading, moved)
     if math.abs(turned) > 35 and way[side] * 3 > odometer - way.at
       and (lit[side] or -math.huge) < way.at - 60
       and has("lights_sw_blinker", "lights_blinker_l", "lights_blinker_r") then
-      offence(INDICATOR, tr["indicator_" .. side])
+      offence(INDICATOR, "indicator_" .. side, { text = tr["indicator_" .. side] })
     end
     way = nil
   end
@@ -166,7 +224,7 @@ local function headlights(speed, dt)
   elseif speed > 10 then
     local before = dark
     dark = dark + dt
-    if before < 10 and dark >= 10 then offence(HEADLIGHTS, tr.headlights_text) end
+    if before < 10 and dark >= 10 then offence(HEADLIGHTS, "headlights", { text = tr.headlights_text }) end
   end
 end
 
@@ -191,7 +249,7 @@ omsi.every(STEP, function()
 end)
 
 omsi.on("red_light", function()
-  if not omsi.bus.track() then offence(RED_LIGHT, tr.red_light_text) end
+  if not omsi.bus.track() then offence(RED_LIGHT, "red_light", { text = tr.red_light_text }) end
 end)
 omsi.on("vehicle", reset)
 
@@ -200,5 +258,6 @@ omsi.on("duty_start", function()
   if open then show_record() end
 end)
 omsi.on("duty_end", function()
-  omsi.ui.toast(total > 0 and tr.total:format(total) or tr.none, { title = tr.title, icon = "receipt_long", seconds = 8 })
+  show(true)
+  omsi.after(10, function() show(false) end)
 end)
