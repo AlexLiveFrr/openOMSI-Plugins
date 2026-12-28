@@ -1,0 +1,14 @@
+{
+  "id": "reversing-camera",
+  "name": "Reversing camera",
+  "author": "Thibaut, openOMSI Team",
+  "version": "1.0.0",
+  "description": "A camera screen over the windscreen of any bus, with guide lines, parking sensors and their beeps. It comes on in reverse; the button on the screen switches it off.",
+  "license": "MIT",
+  "tags": [
+    "driving",
+    "cab"
+  ],
+  "min_game": "0.3.67",
+  "picture": "cover.jpg"
+}

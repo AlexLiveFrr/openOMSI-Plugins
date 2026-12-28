@@ -19,6 +19,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PLUGINS = ROOT / "plugins"
 CATALOG = ROOT / "catalog.json"
+# (the ids that get the blue check; .github/workflows/official.yml lets only the team change it)
+OFFICIAL = json.loads((ROOT / "official.json").read_text(encoding="utf-8"))
 VERSION = 1
 
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{1,39}$")
@@ -29,10 +31,11 @@ EXTENSIONS = {".lua", ".json", ".txt", ".md", ".csv", ".png", ".jpg", ".ogg", ".
 MAX_FILE = 2 * 1024 * 1024
 MAX_PLUGIN = 10 * 1024 * 1024
 MAX_FILES = 200
+MAX_PICTURE = 300 * 1024
 LICENSES = {"AGPL-3.0-only", "AGPL-3.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later", "GPL-2.0-or-later",
             "LGPL-3.0-or-later", "MPL-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "ISC",
             "Unlicense", "CC0-1.0", "Zlib"}
-FIELDS = {"id", "name", "author", "version", "description", "license", "tags", "homepage", "min_game"}
+FIELDS = {"id", "name", "author", "version", "description", "license", "tags", "homepage", "min_game", "picture"}
 
 
 def problems_of(folder: Path):
@@ -53,6 +56,8 @@ def problems_of(folder: Path):
     for k, n in (("name", 60), ("author", 60), ("description", 300)):
         if not text(k, n):
             out.append(f"{folder.name}: {k} is needed, one line of at most {n} characters")
+    if folder.name not in OFFICIAL and "openomsi" in re.sub(r"[^a-z]", "", str(meta.get("author", "")).lower()):
+        out.append(f"{folder.name}: author must not name openOMSI, only its team's plugins do")
     if not isinstance(meta.get("version"), str) or not SEMVER.match(meta["version"]):
         out.append(f"{folder.name}: version must be MAJOR.MINOR.PATCH")
     if meta.get("license") not in LICENSES:
@@ -84,14 +89,22 @@ def problems_of(folder: Path):
             out.append(f"{folder.name}/{rel}: larger than {MAX_FILE // 1024 // 1024} MB")
         total += len(data)
         files.append({"path": rel, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+    if "picture" in meta:
+        shown = next((f for f in files if f["path"] == meta["picture"]), None)
+        if shown is None or not str(meta["picture"]).endswith((".jpg", ".png")):
+            out.append(f"{folder.name}: picture must name a .jpg or .png of the folder")
+        elif shown["size"] > MAX_PICTURE:
+            out.append(f"{folder.name}: picture is larger than {MAX_PICTURE // 1024} KB")
     if not any(f["path"] == "main.lua" for f in files):
         out.append(f"{folder.name}: main.lua is needed (the plugin is installed as plugins/{folder.name}/main.lua)")
     if len(files) > MAX_FILES:
         out.append(f"{folder.name}: more than {MAX_FILES} files")
     if total > MAX_PLUGIN:
         out.append(f"{folder.name}: larger than {MAX_PLUGIN // 1024 // 1024} MB in all")
-    entry = {k: meta[k] for k in ("id", "name", "author", "version", "description", "license", "tags", "homepage", "min_game") if k in meta}
+    entry = {k: meta[k] for k in ("id", "name", "author", "version", "description", "license", "tags", "homepage", "min_game", "picture") if k in meta}
     entry.setdefault("tags", [])
+    if folder.name in OFFICIAL:
+        entry["official"] = True
     entry["bytes"] = total
     entry["files"] = files
     return entry, out

@@ -18,11 +18,14 @@
      "license": "MIT",
      "tags": ["driving"],
      "homepage": "https://github.com/you/my-plugin",
-     "min_game": "0.3.55"
+     "min_game": "0.3.55",
+     "picture": "cover.jpg"
    }
    ```
 
-   `homepage` and `min_game` may be left out. `license` is the SPDX id of an open source
+   `homepage`, `min_game` and `picture` may be left out. `picture` is a `.jpg` or `.png` of the
+   folder that the launcher shows on the plugin's card: 16:9, at most 300 KB (960 x 540 is enough),
+   your own work and not a picture of somebody else. `license` is the SPDX id of an open source
    licence (`tools/build_catalog.py` lists the ones taken): everyone can read and improve what
    runs in their game.
 4. Run `python3 tools/build_catalog.py` and commit `catalog.json` with the plugin. Check
@@ -32,6 +35,12 @@
 An update is a pull request that changes the files and raises `version`. The launcher offers
 it to everyone who installed the plugin; their settings and saved data (`plugins/<id>/data/`)
 stay.
+
+## The blue check
+
+The blue check beside an author marks a plugin made by the openOMSI team. It comes from
+`official.json`, never from `plugin.json`, and a check refuses a pull request from outside the
+team that changes that list, an official plugin or the repository's tools.
 
 ## What is not taken
 

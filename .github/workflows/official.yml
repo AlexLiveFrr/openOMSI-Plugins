@@ -1,0 +1,36 @@
+name: Official plugins
+
+# (pull_request_target: this file and official.json are read from main, so a pull request cannot
+# change its own check; nothing of the pull request is checked out or run)
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  team-only:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only the team changes official plugins, their list and the checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -euo pipefail
+          role=$(gh api "repos/$REPO/collaborators/$AUTHOR/permission" --jq .permission)
+          case "$role" in admin | write) exit 0 ;; esac
+          gh api "repos/$REPO/contents/official.json" -H "Accept: application/vnd.github.raw" > official.json
+          gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)' > files.txt
+          python3 - <<'PY'
+          import json, sys
+          ours = ("official.json", "tools/", ".github/") + tuple(f"plugins/{i}/" for i in json.load(open("official.json")))
+          bad = [f for f in open("files.txt").read().splitlines() if f.startswith(ours)]
+          for f in bad:
+              print(f"::error::{f} is changed by the openOMSI team only")
+          sys.exit(bool(bad))
+          PY
