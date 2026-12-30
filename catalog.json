@@ -2,6 +2,28 @@
   "version": 1,
   "plugins": [
     {
+      "id": "coach-stalium",
+      "name": "Coach de conduite Stalium",
+      "author": "AlexLiveFrr",
+      "version": "1.0.0",
+      "description": "Live driving rating, warnings for harsh braking, fast bends, open doors and crashes, and a report at the end of each trip and duty. The interface is in French. Nothing is sent anywhere.",
+      "license": "MIT",
+      "tags": [
+        "driving",
+        "statistics",
+        "duty"
+      ],
+      "min_game": "0.3.0",
+      "bytes": 12351,
+      "files": [
+        {
+          "path": "main.lua",
+          "size": 12351,
+          "sha256": "75098c45cb43382ef5a8c93c15fd1398e02e451067fbe08c04eaa71b46be104f"
+        }
+      ]
+    },
+    {
       "id": "controle-billets",
       "name": "Contrôle des titres de transport",
       "author": "AlexLiveFrr",
