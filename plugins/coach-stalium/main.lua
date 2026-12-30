@@ -1,5 +1,6 @@
--- Coach de conduite Stalium 1.1
--- Panneau de conduite, jauge de souplesse, alertes, conseils, progrès et bilan de fin de trajet pour Open OMSI.
+-- Coach de conduite Stalium 1.2
+-- Panneau de conduite, jauge de souplesse, conseils avant les arrêts et les feux, alertes,
+-- objectifs, médailles, progrès et bilan de fin de trajet pour Open OMSI.
 -- N'envoie rien sur internet et ne change rien au bus, aux feuilles de route ni à la paie.
 --
 -- La note de conduite en direct suit la règle du jeu (omsi-career) :
@@ -22,6 +23,7 @@ local TOUCHES = { "Ctrl+F7", "Ctrl+F8", "Ctrl+F9", "Ctrl+F10" }
 local reglages = omsi.plugin.settings({
   { key = "visible", type = "bool", label = "Afficher le panneau", default = true },
   { key = "compact", type = "bool", label = "Petit panneau", default = false },
+  { key = "anticipation", type = "bool", label = "Conseils avant les arrêts et les feux", default = true },
   { key = "alertes", type = "bool", label = "Afficher les alertes", default = true },
   { key = "son", type = "bool", label = "Bip à chaque alerte", default = false },
   { key = "bilan", type = "bool", label = "Afficher le bilan en fin de trajet", default = true },
@@ -43,12 +45,20 @@ local portes_signalees = false
 local douceur, lisse_long, lisse_travers = 0, 0, 0   -- jauge de souplesse : 1 = une secousse
 local sans_faute = 0                                 -- km depuis la dernière erreur
 local record = omsi.storage.get("record_sans_faute") or 0
-local progres = false                                -- la fenêtre des progrès est ouverte
+local progres, onglet = false, 1                     -- la fenêtre des progrès : ouverte, onglet
+local objectif                                       -- l'objectif du trajet en cours
+local conseil                                        -- { texte, icone, fin } : avant un arrêt ou un feu
+local totaux = omsi.storage.get("totaux")
+if not totaux then                                   -- première fois : on repart de l'historique gardé
+  totaux = { trajets = #historique, km = 0, objectifs = 0 }
+  for _, t in ipairs(historique) do totaux.km = totaux.km + (t.km or 0) end
+end
+local medailles = omsi.storage.get("medailles") or {}
 local pedale, bascules, dernier_choc = 0, {}, nil
 
 local function nouveau_trajet()
   trajet = { malus = 0, km = 0, freinages = 0, accelerations = 0, virages = 0,
-    pedales = 0, portes = 0, chocs = 0, pietons = 0, retards = 0, arrets = 0 }
+    pedales = 0, portes = 0, chocs = 0, pietons = 0, avances = 0, retards = 0, arrets = 0 }
   pedale, bascules, dernier_choc, portes_signalees = 0, {}, nil, false
 end
 nouveau_trajet()
@@ -115,6 +125,7 @@ local ERREURS = {
   { "Virages trop rapides", "virages", "Ralentis avant le virage, pas dedans." },
   { "Pédales alternées trop vite", "pedales", "Laisse rouler le bus un instant entre l'accélérateur et le frein." },
   { "Départs portes ouvertes", "portes", "Attends la fermeture complète des portes avant de partir." },
+  { "Départs trop tôt", "avances", "Attends l'heure de départ affichée avant de quitter l'arrêt." },
   { "Chocs", "chocs", "Garde plus de distance et prends les virages plus larges." },
   { "Piétons touchés", "pietons", "Ralentis près des arrêts et des passages piétons." },
 }
@@ -127,6 +138,107 @@ local function pire_erreur(liste)
     if n > nombre then pire, nombre = e, n end
   end
   return pire, nombre
+end
+
+-- ------------------------------------------------------------------ objectif du trajet
+-- Il vient de l'erreur la plus fréquente des 5 derniers trajets : en faire un peu moins.
+local function objectif_actuel()
+  if objectif then return objectif end
+  local derniers = {}
+  for i = math.max(1, #historique - 4), #historique do derniers[#derniers + 1] = historique[i] end
+  local pire, nombre = pire_erreur(derniers)
+  if pire then
+    local maxi = math.max(0, math.ceil(nombre / #derniers) - 1)
+    objectif = { cle = pire[2], maxi = maxi, texte = string.format("%s : %s", pire[1],
+      maxi == 0 and "zéro" or maxi .. " au plus") }
+  else
+    objectif = { note = 90, texte = "Conduite : 90 % ou plus" }
+  end
+  return objectif
+end
+
+local function objectif_tenu(t, conduite)
+  local o = objectif_actuel()
+  if o.note then return conduite >= o.note end
+  return (t[o.cle] or 0) <= o.maxi
+end
+
+-- ------------------------------------------------------------------ médailles
+local MEDAILLES = {
+  { "premier", "Premier trajet", "Terminer un trajet", function() return totaux.trajets >= 1 end },
+  { "parfait", "Trajet parfait", "Un trajet de 3 km ou plus sans erreur", function(t) return t and t.km >= 3 and not pire_erreur({ t }) end },
+  { "ponctuel", "À l'heure", "Moins de 1 min d'écart moyen, sur 5 arrêts ou plus", function(t)
+    return t and (t.arrets or 0) >= 5 and math.abs(t.retard or 999) < 60 end },
+  { "douceur", "Tout en douceur", "10 km de suite sans erreur", function() return math.max(record, sans_faute) >= 10 end },
+  { "objectifs", "Bon élève", "Réussir 5 objectifs", function() return totaux.objectifs >= 5 end },
+  { "habitue", "Habitué", "Terminer 25 trajets", function() return totaux.trajets >= 25 end },
+  { "route", "Grand rouleur", "Rouler 250 km notés", function() return totaux.km >= 250 end },
+  { "expert", "Expert", "10 trajets de suite à 95 % ou plus", function()
+    if #historique < 10 then return false end
+    for i = #historique - 9, #historique do if (historique[i].conduite or 0) < 95 then return false end end
+    return true
+  end },
+}
+
+local function verifier_medailles(t)
+  for _, m in ipairs(MEDAILLES) do
+    if not medailles[m[1]] and m[4](t) then
+      medailles[m[1]] = true
+      omsi.storage.set("medailles", medailles)
+      ui.toast(m[3], { title = "Médaille : " .. m[2], icon = "military_tech", color = VERT, seconds = 8 })
+    end
+  end
+end
+
+-- ------------------------------------------------------------------ anticipation
+-- Le freinage nécessaire pour s'arrêter à temps : v² / 2d. Au-dessus de 0,7 m/s² on conseille de
+-- lâcher l'accélérateur, au-dessus de 1,3 de freiner. Le jeu compte une secousse à 5 m/s².
+local function conseiller(distance, nom, icone)
+  local v = math.abs(omsi.speed() or 0) / 3.6
+  if v < 4 or distance < 3 then return end
+  local s = omsi.bus.state()
+  local besoin = v * v / (2 * distance)
+  local texte
+  if besoin > 1.3 and -lisse_long < besoin * 0.7 then
+    texte = "freine doucement"
+  elseif besoin > 0.7 and s and (s.throttle or 0) > 0.05 then
+    texte = "lâche l'accélérateur"
+  end
+  if not texte then return end
+  conseil = { texte = string.format("%s à %d m : %s", nom, math.floor(distance / 10 + 0.5) * 10, texte),
+    icone = icone, fin = omsi.time() + 1.5 }
+  return true
+end
+
+local function anticiper()
+  if conseil and omsi.time() >= conseil.fin then conseil = nil end
+  if not reglages.anticipation or not omsi.has_vehicle() then return end
+  local feu = omsi.traffic.light_ahead(120)
+  if feu and feu.distance and (feu.aspect == "red" or feu.aspect == "yellow") then
+    -- un feu qui aura changé avant qu'on y arrive ne demande pas de freiner
+    local v = math.abs(omsi.speed() or 0) / 3.6
+    local attente = feu.change_in or -1
+    local passera = feu.aspect == "red" and attente >= 0 and v * attente < feu.distance * 0.8
+    if not passera and conseiller(feu.distance - 5, feu.aspect == "red" and "Feu rouge" or "Feu orange", "traffic") then return end
+  end
+  local i = omsi.info()
+  if not i.line or i.trip_done or i.at_stop or not i.next_stop then return end
+  local distance = i.next_stop_distance_nav or i.next_stop_distance
+  if not distance or distance > 150 then return end
+  -- personne ne descend et personne n'attend : l'arrêt n'est pas forcément à faire
+  local s = omsi.bus.state()
+  local attendu = i.next_stop_id and omsi.people.waiting(i.next_stop_id) or 0
+  if s and s.stop_request == false and attendu == 0 and i.next_stop_number ~= i.stops then return end
+  conseiller(distance - 5, "Arrêt", "directions_bus")
+end
+omsi.every(0.25, anticiper)
+
+-- Secondes à attendre avant l'heure de départ, quand le bus est à l'arrêt desservi
+local function attente_depart()
+  local i = omsi.info()
+  if not i.at_stop or i.trip_done or not i.next_stop_departure or math.abs(omsi.speed() or 0) > 1 then return end
+  local reste = (i.next_stop_departure - (omsi.world.time() or 0) + 43200) % 86400 - 43200
+  if reste > 0 and reste < 3600 then return reste end
 end
 
 -- ------------------------------------------------------------------ place du panneau
@@ -188,6 +300,11 @@ local function montrer_panneau()
   panneau_mis = true
   local retard = omsi.duty.delay()
   local note = note_conduite()
+  local attente = attente_depart()
+  local limite, vitesse = omsi.map.speed_limit(), math.abs(omsi.speed() or 0)
+  local horaire = attente and ligne("Départ dans", string.format("%d:%02d", math.floor(attente / 60), math.floor(attente % 60)), ORANGE)
+    or ligne("Horaire", omsi.duty.active() and texte_retard(retard) or "Pas de service",
+      omsi.duty.active() and couleur_retard(retard) or GRIS)
   local compact = reglages.compact
   local entete = { type = "row", gap = 6, children = {
     { type = "icon", name = "directions_bus", color = BLANC, size = 18 },
@@ -200,6 +317,7 @@ local function montrer_panneau()
   local enfants
   if compact then
     enfants = { entete, jauge }
+    if attente then enfants[3] = horaire end
   else
     enfants = {
       entete,
@@ -209,8 +327,10 @@ local function montrer_panneau()
       jauge,
       ligne("Sans erreur depuis", km_texte(sans_faute), sans_faute >= record and record > 0 and VERT or BLANC),
       ligne("Confort (dernier trajet)", pourcent(confort), confort and couleur_note(confort) or GRIS),
-      ligne("Horaire", omsi.duty.active() and texte_retard(retard) or "Pas de service",
-        omsi.duty.active() and couleur_retard(retard) or GRIS),
+      ligne("Vitesse", limite and string.format("%.0f / %.0f km/h", vitesse, limite) or string.format("%.0f km/h", vitesse),
+        limite and vitesse > limite + 3 and ORANGE or BLANC),
+      horaire,
+      { type = "text", text = "Objectif · " .. objectif_actuel().texte, color = "#8CC4F5", size = 12 },
       { type = "button", id = "progres", text = "Mes progrès", icon = "trending_up", color = BLEU },
     }
   end
@@ -220,6 +340,13 @@ local function montrer_panneau()
       { type = "row", children = {
         { type = "icon", name = "warning", color = alerte.couleur, size = 18 },
         { type = "text", text = alerte.texte, color = BLANC, weight = "bold", grow = true },
+      } },
+    } }
+  elseif conseil then
+    enfants[#enfants + 1] = { type = "box", color = "#5AA9F2", children = {
+      { type = "row", children = {
+        { type = "icon", name = conseil.icone, color = "#5AA9F2", size = 18 },
+        { type = "text", text = conseil.texte, color = BLANC, weight = "bold", grow = true },
       } },
     } }
   end
@@ -271,6 +398,13 @@ local function montrer_bilan()
     end
   end
   if fautes == 0 then enfants[#enfants + 1] = ligne("Erreurs", "Aucune, bravo !", VERT) end
+  if b.objectif then
+    enfants[#enfants + 1] = { type = "row", children = {
+      { type = "icon", name = b.objectif.tenu and "check_circle" or "flag", color = b.objectif.tenu and VERT or ORANGE, size = 18 },
+      { type = "text", text = (b.objectif.tenu and "Objectif réussi · " or "Objectif manqué · ") .. b.objectif.texte,
+        color = BLANC, size = 13, grow = true },
+    } }
+  end
   local pire = pire_erreur({ b })
   if pire then
     enfants[#enfants + 1] = { type = "box", color = BLEU, children = {
@@ -289,12 +423,11 @@ local function montrer_bilan()
     grab = true, draggable = true, children = enfants })
 end
 
-local function preparer_bilan(nom, liste)
-  local b = { titre = nom, fin = omsi.time() + 60, km = 0 }
+local function preparer_bilan(nom, liste, objectif_fini)
+  local b = { titre = nom, objectif = objectif_fini, fin = omsi.time() + 60, km = 0 }
   for _, t in ipairs(liste) do
-    for _, cle in ipairs({ "km", "freinages", "accelerations", "virages", "pedales", "portes", "chocs", "pietons" }) do
-      b[cle] = (b[cle] or 0) + (t[cle] or 0)
-    end
+    b.km = b.km + (t.km or 0)
+    for _, e in ipairs(ERREURS) do b[e[2]] = (b[e[2]] or 0) + (t[e[2]] or 0) end
   end
   b.conduite, b.confort, b.retard = moyenne(liste, "conduite"), moyenne(liste, "confort"), moyenne(liste, "retard")
   -- la comparaison se fait avec les 10 trajets d'avant ceux du bilan
@@ -315,17 +448,30 @@ end
 
 local function montrer_progres()
   if not progres then ui.remove("progres"); return end
-  local enfants = { titre("Mes progrès", "trending_up") }
+  local enfants = { titre("Mes progrès", "trending_up"),
+    { type = "tabs", id = "onglet", tabs = { "Résumé", "Médailles" }, selected = onglet } }
   local n = #historique
-  if n == 0 then
-    enfants[2] = { type = "text", text = "Termine un trajet pour voir tes progrès ici.", color = GRIS }
+  if onglet == 2 then
+    local gagnees = 0
+    for _, m in ipairs(MEDAILLES) do
+      local ok = medailles[m[1]]
+      if ok then gagnees = gagnees + 1 end
+      enfants[#enfants + 1] = { type = "row", children = {
+        { type = "icon", name = ok and "military_tech" or "lock", color = ok and "#F2C94C" or GRIS, size = 20 },
+        { type = "text", text = m[2], color = ok and BLANC or GRIS, weight = "bold" },
+        { type = "text", text = m[3], color = GRIS, size = 12, grow = true, align = "right" },
+      } }
+    end
+    enfants[#enfants + 1] = ligne("Médailles gagnées", string.format("%d / %d", gagnees, #MEDAILLES), VERT)
+  elseif n == 0 then
+    enfants[#enfants + 1] = { type = "text", text = "Termine un trajet pour voir tes progrès ici.", color = GRIS }
   else
     local dix, avant, notes, conforts = {}, {}, {}, {}
-    local total, meilleur = 0, 0
+    local meilleur = 0
     for i, t in ipairs(historique) do
       if i > n - 10 then dix[#dix + 1] = t elseif i > n - 20 then avant[#avant + 1] = t end
       if i > n - 30 then notes[#notes + 1] = t.conduite; conforts[#conforts + 1] = t.confort end
-      total, meilleur = total + (t.km or 0), math.max(meilleur, t.conduite)
+      meilleur = math.max(meilleur, t.conduite)
     end
     local function courbe(nom, valeurs, couleur)
       if #valeurs < 2 then return end
@@ -342,7 +488,8 @@ local function montrer_progres()
       enfants[#enfants + 1] = ligne("Conduite, par rapport aux 10 d'avant", texte, couleur)
     end
     enfants[#enfants + 1] = ligne("Meilleure conduite", pourcent(meilleur), VERT)
-    enfants[#enfants + 1] = ligne("Distance notée", km_texte(total))
+    enfants[#enfants + 1] = ligne("Distance notée", km_texte(totaux.km))
+    enfants[#enfants + 1] = ligne("Objectifs réussis", tostring(math.floor(totaux.objectifs)))
     local pire, nombre = pire_erreur(dix)
     if pire then
       enfants[#enfants + 1] = { type = "box", color = ORANGE, children = {
@@ -352,7 +499,9 @@ local function montrer_progres()
       } }
     end
   end
-  enfants[#enfants + 1] = ligne("Record sans erreur", km_texte(math.max(record, sans_faute)), VERT)
+  if onglet == 1 then
+    enfants[#enfants + 1] = ligne("Record sans erreur", km_texte(math.max(record, sans_faute)), VERT)
+  end
   enfants[#enfants + 1] = { type = "button", id = "fermer", text = "Fermer", icon = "close", color = BLEU }
   ui.set("progres", { anchor = "center", x = 0, y = 0, width = 400, background = NUIT, accent = BLEU,
     grab = true, draggable = true, children = enfants })
@@ -365,24 +514,49 @@ omsi.on("trip_done", function(numero, fin, conduite, note_confort)
   confort = note_confort
   fini.conduite, fini.confort = conduite, note_confort
   fini.retard = fini.arrets > 0 and fini.retards / fini.arrets or nil
-  fini.malus, fini.retards, fini.arrets = nil, nil, nil
+  fini.malus, fini.retards = nil, nil
+  -- un trajet trop court ne compte pas pour l'objectif
+  local objectif_fini
+  if fini.km >= 0.5 then
+    objectif_fini = { texte = objectif_actuel().texte, tenu = objectif_tenu(fini, conduite) }
+    if objectif_fini.tenu then totaux.objectifs = totaux.objectifs + 1 end
+    objectif = nil
+  end
+  totaux.trajets, totaux.km = totaux.trajets + 1, totaux.km + fini.km
+  omsi.storage.set("totaux", totaux)
   service[#service + 1] = fini
   historique[#historique + 1] = fini
   while #historique > HISTORIQUE_MAX do table.remove(historique, 1) end
   omsi.storage.set("trajets", historique)
   garder_record()
+  verifier_medailles(fini)
   omsi.storage.save()
   montrer_progres()
   if not reglages.bilan then return end
   local dernier = numero >= #omsi.duty.trips()
   if dernier and #service > 1 then
-    preparer_bilan(string.format("Bilan du service (%d trajets)", #service), service)
+    preparer_bilan(string.format("Bilan du service (%d trajets)", #service), service, objectif_fini)
   else
-    preparer_bilan("Bilan du trajet", { fini })
+    preparer_bilan("Bilan du trajet", { fini }, objectif_fini)
   end
 end)
 
-omsi.on("duty_start", function() service = {}; nouveau_trajet() end)
+omsi.on("duty_start", function() service = {}; objectif = nil; nouveau_trajet() end)
+
+omsi.on("stop_depart", function(_, _, _, retard)
+  -- le jeu compte un départ trop tôt à plus de 2 minutes d'avance
+  if retard and retard < -120 then
+    trajet.avances = trajet.avances + 1
+    alerter("Parti trop tôt")
+  end
+end)
+
+omsi.on("ui_change", function(panneau, element, valeur)
+  if panneau == "progres" and element == "onglet" then
+    onglet = valeur
+    montrer_progres()
+  end
+end)
 
 omsi.on("stop_arrive", function(_, _, _, retard)
   if retard then
