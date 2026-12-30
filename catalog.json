@@ -68,6 +68,41 @@
       ]
     },
     {
+      "id": "ordinateur-de-bord",
+      "name": "Ordinateur de bord",
+      "author": "AlexLiveFrr",
+      "version": "1.6.0",
+      "description": "The bus's on-board computer: speed limiter, the game's cruise control, fuel, consumption, range and refuels, eco-driving score, an odometer for each bus with service interval. Keys and wheel buttons of your choice. Nothing is sent anywhere. In French.",
+      "license": "MIT",
+      "tags": [
+        "driving",
+        "realism",
+        "fuel",
+        "odometer",
+        "cruise-control"
+      ],
+      "min_game": "0.3.38",
+      "picture": "cover.jpg",
+      "bytes": 133988,
+      "files": [
+        {
+          "path": "bip.wav",
+          "size": 12388,
+          "sha256": "962f569baee67af40738a525d76f9104f182b9d9b5dc2c3b5cc28ac83af267b5"
+        },
+        {
+          "path": "cover.jpg",
+          "size": 69538,
+          "sha256": "7487f023a4363edc0092a83ebd069412cb44c748197fb4e509a7385bb7301dd0"
+        },
+        {
+          "path": "main.lua",
+          "size": 52062,
+          "sha256": "eaa8799aa3cd22b1539e4293954fd3568e292635e4ff259340cbcb1335e1417b"
+        }
+      ]
+    },
+    {
       "id": "prise-de-service",
       "name": "Prise de service réaliste",
       "author": "AlexLiveFrr",
