@@ -12,6 +12,8 @@
 local fmt, ui, json = omsi.fmt, omsi.ui, omsi.json
 local PANEL = "trajets"
 local MAX_SAMPLES = 5000
+local MAX_EVENTS = 5000
+local MAX_RECORDS = 5000
 local MAX_TRACE_POINTS = 3000
 
 local settings = omsi.plugin.settings({
@@ -103,7 +105,7 @@ end
 -- L'enregistrement -----------------------------------------------------------------------
 
 local function event(kind, text)
-  if not rec then return end
+  if not rec or #rec.events >= MAX_EVENTS then return end
   local x, y = omsi.position()
   rec.events[#rec.events + 1] = { t = math.floor((omsi.time() - rec.t0) * 10) / 10, kind = kind, text = text, x = x, y = y }
 end
@@ -208,7 +210,9 @@ local function stop(how)
   -- Record sur cette course (seulement une course arrivée au terminus)
   if r.kind == "course" and how == "arrived" and r.trip_name then
     local key = tostring(r.line) .. "|" .. r.trip_name
-    if not records[key] or r.duration < records[key] then
+    local count = 0
+    for _ in pairs(records) do count = count + 1 end
+    if (records[key] and r.duration < records[key]) or (not records[key] and count < MAX_RECORDS) then
       if records[key] then r.record = true end
       records[key] = r.duration
       omsi.storage.set("records", records)

@@ -17,7 +17,6 @@ local settings = omsi.plugin.settings({
   { key = "attente_air", type = "number", label = "Montée en pression de l'air (s)", default = 30, min = 0, max = 180, step = 5 },
   { key = "var_pression", type = "text", label = "Variable de pression du bus (vide : minuterie)", default = "" },
   { key = "seuil_pression", type = "number", label = "Pression minimale (unité du bus)", default = 7, min = 0, max = 20, step = 0.5 },
-  { key = "bloquer", type = "bool", label = "Serrer le frein si l'on part trop tôt", default = false },
   { key = "fin_service", type = "bool", label = "Checklist de remisage en fin de service", default = true },
 }, "Prise de service")
 
@@ -223,7 +222,6 @@ end
 
 -- Mise à jour ----------------------------------------------------------------------------
 
-local last_block = -100
 
 omsi.every(0.5, function()
   if not list or list.done_at then return end
@@ -250,11 +248,6 @@ omsi.every(0.5, function()
       stats.early = stats.early + 1
       omsi.storage.set("stats", stats)
       omsi.game.notify("Vous partez avant d'avoir terminé la checklist de prise de service.", "warning", 6)
-    end
-    if settings.bloquer and omsi.bus.handbrake() == false and omsi.time() - last_block > 10 then
-      last_block = omsi.time()
-      omsi.bus.toggle_handbrake()
-      omsi.message("Frein de stationnement serré : terminez la checklist.", 4)
     end
   end
 

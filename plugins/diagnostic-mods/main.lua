@@ -47,9 +47,14 @@ local function count(t)
   return n
 end
 
+-- Keep installation paths out of shareable reports and logs.
+local function basename(path)
+  return tostring(path or "?"):match("([^/\\]+)$") or "?"
+end
+
 local function tile_files()
   local files = {}
-  for _, t in ipairs(omsi.map.tiles()) do files[t.x .. "," .. t.y] = t.file end
+  for _, t in ipairs(omsi.map.tiles()) do files[t.x .. "," .. t.y] = basename(t.file) end
   return files
 end
 
@@ -69,7 +74,7 @@ local function check_map()
     add("error", "Carte", "Aucune carte n'est chargée, ou sa global.cfg n'a pas été lue.")
     return
   end
-  add("info", "Carte", string.format("%s (%s)", tostring(info.friendly_name or info.name), tostring(info.path)))
+  add("info", "Carte", string.format("%s (%s)", tostring(info.friendly_name or info.name), basename(info.path)))
 
   local tiles = omsi.map.tiles()
   if #tiles == 0 then
@@ -108,7 +113,7 @@ local function check_bus()
     add("info", "Bus", "Vous n'êtes pas dans un véhicule : les vérifications du bus sont sautées.")
     return
   end
-  local file = omsi.bus.file() or "?"
+  local file = basename(omsi.bus.file())
   add("info", "Bus", string.format("%s (%s)", tostring(omsi.vehicle()), file))
 
   if not omsi.vehicle_manufacturer() or not omsi.vehicle_model() then
@@ -157,7 +162,7 @@ local function check_bus()
   if not hof then
     add("warn", "HOF", "Aucun fichier HOF chargé.", "Copiez le HOF de la carte dans le dossier du bus, ou choisissez-le au démarrage.")
   else
-    add("ok", "HOF", string.format("%s : %d termini, %d arrêts.", tostring(hof.name or hof.path), #(hof.termini or {}), #(hof.bus_stops or {})))
+    add("ok", "HOF", string.format("%s : %d termini, %d arrêts.", tostring(hof.name or basename(hof.path)), #(hof.termini or {}), #(hof.bus_stops or {})))
     if #(hof.termini or {}) == 0 then
       add("error", "HOF", "Le HOF ne contient aucun terminus.", "Le fichier est vide ou mal formé.")
     end
@@ -276,7 +281,7 @@ local function write_report()
   if ok then
     omsi.files.write(name:gsub("%.txt$", ".json"), omsi.json.encode({ findings = findings, totals = n }, true))
     ui.toast(omsi.files.dir() .. "/" .. name, { title = "Rapport écrit", icon = "description", seconds = 10 })
-    omsi.log("Rapport de diagnostic : " .. omsi.files.dir() .. "/" .. name)
+    omsi.log("Rapport de diagnostic : " .. name)
   else
     ui.toast("Écriture impossible : " .. tostring(why), { title = "Rapport", icon = "error", color = "#FF5F57" })
   end

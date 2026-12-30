@@ -276,6 +276,15 @@ end)
 
 -- Fin de service : bilan et historique ----------------------------------------------------
 
+-- Quote CSV fields and neutralize spreadsheet formula prefixes.
+local function csv_cell(value)
+  local text = tostring(value or "-")
+  if text:match("^%s*[=+%-@]") or text:match("^[\t\r\n]") then
+    text = "'" .. text
+  end
+  return '"' .. text:gsub('"', '""') .. '"'
+end
+
 local function save_history(line_name, tour)
   totals.duties = totals.duties + 1
   totals.takings = totals.takings + session.takings
@@ -291,7 +300,7 @@ local function save_history(line_name, tour)
   end
   local d = omsi.util.date()
   omsi.files.append("historique.csv", string.format("%04d-%02d-%02d %02d:%02d;%s;%s;%d;%.2f;%d;%d;%.2f;%d;%d;%d\n",
-    d.year, d.month, d.day, d.hour, d.minute, tostring(line_name or "-"), tostring(tour or "-"),
+    d.year, d.month, d.day, d.hour, d.minute, csv_cell(line_name), csv_cell(tour),
     session.tickets, session.takings, session.checked, session.caught, session.fines,
     session.refused, session.missed, session.inspector))
 end
