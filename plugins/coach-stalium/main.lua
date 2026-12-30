@@ -1,5 +1,5 @@
--- Coach de conduite Stalium 1.0
--- Panneau de conduite, alertes et bilan de fin de trajet pour Open OMSI.
+-- Coach de conduite Stalium 1.1
+-- Panneau de conduite, jauge de souplesse, alertes, conseils, progrès et bilan de fin de trajet pour Open OMSI.
 -- N'envoie rien sur internet et ne change rien au bus, aux feuilles de route ni à la paie.
 --
 -- La note de conduite en direct suit la règle du jeu (omsi-career) :
@@ -21,7 +21,9 @@ local TOUCHES = { "Ctrl+F7", "Ctrl+F8", "Ctrl+F9", "Ctrl+F10" }
 
 local reglages = omsi.plugin.settings({
   { key = "visible", type = "bool", label = "Afficher le panneau", default = true },
+  { key = "compact", type = "bool", label = "Petit panneau", default = false },
   { key = "alertes", type = "bool", label = "Afficher les alertes", default = true },
+  { key = "son", type = "bool", label = "Bip à chaque alerte", default = false },
   { key = "bilan", type = "bool", label = "Afficher le bilan en fin de trajet", default = true },
   { key = "coin", type = "choice", label = "Place du panneau",
     choices = { "Haut gauche", "Haut droite", "Bas gauche", "Bas droite" }, default = "Haut gauche" },
@@ -38,6 +40,10 @@ local alerte            -- { texte, couleur, fin }
 local bilan             -- le bilan affiché
 local confort           -- dernière note de confort donnée par le jeu
 local portes_signalees = false
+local douceur, lisse_long, lisse_travers = 0, 0, 0   -- jauge de souplesse : 1 = une secousse
+local sans_faute = 0                                 -- km depuis la dernière erreur
+local record = omsi.storage.get("record_sans_faute") or 0
+local progres = false                                -- la fenêtre des progrès est ouverte
 local pedale, bascules, dernier_choc = 0, {}, nil
 
 local function nouveau_trajet()
@@ -57,6 +63,12 @@ end
 
 local function alerter(texte, couleur)
   alerte = { texte = texte, couleur = couleur or ORANGE, fin = omsi.time() + 5 }
+  if sans_faute > record then
+    record = sans_faute
+    omsi.storage.set("record_sans_faute", record)
+  end
+  sans_faute = 0
+  if reglages.son and reglages.alertes then omsi.audio.play("bip.wav", { volume = 0.6 }) end
 end
 
 local function couleur_note(n)
@@ -92,22 +104,116 @@ local function titre(texte, icone)
   } }
 end
 
+local function km_texte(km)
+  return (string.format("%.1f km", km):gsub("%.", ","))
+end
+
+-- Les erreurs suivies : nom affiché, clé, conseil donné au bilan
+local ERREURS = {
+  { "Freinages trop forts", "freinages", "Lâche l'accélérateur plus tôt et freine doucement, bien avant l'arrêt." },
+  { "Accélérations trop fortes", "accelerations", "Appuie sur l'accélérateur petit à petit, surtout au départ." },
+  { "Virages trop rapides", "virages", "Ralentis avant le virage, pas dedans." },
+  { "Pédales alternées trop vite", "pedales", "Laisse rouler le bus un instant entre l'accélérateur et le frein." },
+  { "Départs portes ouvertes", "portes", "Attends la fermeture complète des portes avant de partir." },
+  { "Chocs", "chocs", "Garde plus de distance et prends les virages plus larges." },
+  { "Piétons touchés", "pietons", "Ralentis près des arrêts et des passages piétons." },
+}
+
+local function pire_erreur(liste)
+  local pire, nombre = nil, 0
+  for _, e in ipairs(ERREURS) do
+    local n = 0
+    for _, t in ipairs(liste) do n = n + (t[e[2]] or 0) end
+    if n > nombre then pire, nombre = e, n end
+  end
+  return pire, nombre
+end
+
+-- ------------------------------------------------------------------ place du panneau
+-- Le joueur fait glisser le panneau ; sa place est gardée d'une partie à l'autre.
+local place = omsi.storage.get("place") or { dx = 0, dy = 0 }
+local place_gardee = { dx = place.dx, dy = place.dy }
+local deplacement
+
+local function garder_place(retrait)
+  local dx, dy = ui.moved("coach")
+  if not dx then return end
+  local total = { dx = place.dx + dx, dy = place.dy + dy }
+  if total.dx ~= place_gardee.dx or total.dy ~= place_gardee.dy then
+    place_gardee = { dx = total.dx, dy = total.dy }
+    omsi.storage.set("place", place_gardee)
+    omsi.storage.save()
+  end
+  if retrait then place = total end
+end
+
+local function retirer_panneau()
+  garder_place(true)
+  ui.remove("coach")
+end
+
+local function commencer_deplacement()
+  local dx, dy = ui.moved("coach")
+  deplacement = { dx = dx, dy = dy, debut = omsi.time() }
+  ui.focus(true)
+  omsi.message("Fais glisser le panneau. La souris revient au jeu quand tu le lâches.", 4)
+end
+
+omsi.every(0.2, function()
+  local d = deplacement
+  if not d then return end
+  if not ui.focused() then deplacement = nil; garder_place(false); return end
+  local dx, dy = ui.moved("coach")
+  if dx ~= d.dx or dy ~= d.dy then d.dx, d.dy, d.change = dx, dy, omsi.time() end
+  local _, _, appui = omsi.input.mouse()
+  if (d.change and not appui and omsi.time() - d.change > 0.3) or (not d.change and omsi.time() - d.debut > 15) then
+    deplacement = nil
+    ui.focus(false)
+    garder_place(false)
+  end
+end)
+
 -- ------------------------------------------------------------------ panneau
+local panneau_mis = false
+local function couleur_douceur()
+  return douceur >= 1 and ROUGE or douceur >= 0.65 and ORANGE or VERT
+end
+
 local function montrer_panneau()
   if not reglages.visible or not omsi.has_vehicle() then
-    ui.remove("coach")
+    if panneau_mis then retirer_panneau() end
+    panneau_mis = false
     return
   end
+  panneau_mis = true
   local retard = omsi.duty.delay()
   local note = note_conduite()
-  local enfants = {
-    titre("STALIUM · Coach", "directions_bus"),
-    ligne("Conduite (estimée)", pourcent(note), couleur_note(note)),
-    { type = "bar", value = note / 100, color = couleur_note(note), background = "#FFFFFF22" },
-    ligne("Confort (dernier trajet)", pourcent(confort), confort and couleur_note(confort) or GRIS),
-    ligne("Horaire", omsi.duty.active() and texte_retard(retard) or "Pas de service",
-      omsi.duty.active() and couleur_retard(retard) or GRIS),
-  }
+  local compact = reglages.compact
+  local entete = { type = "row", gap = 6, children = {
+    { type = "icon", name = "directions_bus", color = BLANC, size = 18 },
+    { type = "text", text = compact and ("Coach  " .. pourcent(note)) or "STALIUM · Coach",
+      color = compact and couleur_note(note) or BLANC, weight = "bold", grow = true, wrap = false },
+    { type = "button", id = "deplacer", icon = "open_with", text = "" },
+    { type = "button", id = "taille", icon = compact and "expand_more" or "expand_less", text = "" },
+  } }
+  local jauge = { type = "bar", id = "douceur", value = math.min(1, douceur), color = couleur_douceur(), background = "#FFFFFF22" }
+  local enfants
+  if compact then
+    enfants = { entete, jauge }
+  else
+    enfants = {
+      entete,
+      ligne("Conduite (estimée)", pourcent(note), couleur_note(note)),
+      { type = "bar", value = note / 100, color = couleur_note(note), background = "#FFFFFF22" },
+      { type = "text", text = "Souplesse : reste dans le vert", color = GRIS, size = 12 },
+      jauge,
+      ligne("Sans erreur depuis", km_texte(sans_faute), sans_faute >= record and record > 0 and VERT or BLANC),
+      ligne("Confort (dernier trajet)", pourcent(confort), confort and couleur_note(confort) or GRIS),
+      ligne("Horaire", omsi.duty.active() and texte_retard(retard) or "Pas de service",
+        omsi.duty.active() and couleur_retard(retard) or GRIS),
+      { type = "button", id = "progres", text = "Mes progrès", icon = "trending_up", color = BLEU },
+    }
+  end
   if alerte and omsi.time() >= alerte.fin then alerte = nil end
   if alerte and reglages.alertes then
     enfants[#enfants + 1] = { type = "box", color = alerte.couleur, children = {
@@ -117,8 +223,12 @@ local function montrer_panneau()
       } },
     } }
   end
-  ui.set("coach", { anchor = COINS[reglages.coin] or "top_left", x = 16, y = 60, width = 270,
-    background = NUIT, accent = BLEU, draggable = true, children = enfants })
+  -- x et y vont vers le milieu de l'écran : à droite et en bas, le sens s'inverse
+  local coin = COINS[reglages.coin] or "top_left"
+  local x = 16 + (coin:find("right") and -place.dx or place.dx)
+  local y = 60 + (coin:find("bottom") and -place.dy or place.dy)
+  ui.set("coach", { anchor = coin, x = x, y = y, width = compact and 230 or 290,
+    background = NUIT, accent = BLEU, draggable = true, grab = true, children = enfants })
 end
 
 -- ------------------------------------------------------------------ bilan
@@ -149,15 +259,11 @@ local function montrer_bilan()
     ligne("Conduite", pourcent(b.conduite), couleur_note(b.conduite)),
     ligne("Confort", pourcent(b.confort), couleur_note(b.confort)),
     ligne("Retard moyen", texte_retard(b.retard), couleur_retard(b.retard)),
-    ligne("Distance", string.format("%.1f km", b.km):gsub("%.", ",", 1) .. ""),
+    ligne("Distance", km_texte(b.km)),
     { type = "divider", color = "#FFFFFF33" },
   }
   local fautes = 0
-  for _, f in ipairs({
-    { "Freinages trop forts", "freinages" }, { "Accélérations trop fortes", "accelerations" },
-    { "Virages trop rapides", "virages" }, { "Pédales alternées trop vite", "pedales" },
-    { "Départs portes ouvertes", "portes" }, { "Chocs", "chocs" }, { "Piétons touchés", "pietons" },
-  }) do
+  for _, f in ipairs(ERREURS) do
     local n = b[f[2]] or 0
     if n > 0 then
       fautes = fautes + 1
@@ -165,6 +271,12 @@ local function montrer_bilan()
     end
   end
   if fautes == 0 then enfants[#enfants + 1] = ligne("Erreurs", "Aucune, bravo !", VERT) end
+  local pire = pire_erreur({ b })
+  if pire then
+    enfants[#enfants + 1] = { type = "box", color = BLEU, children = {
+      { type = "text", text = "Conseil : " .. pire[3], color = BLANC, size = 13 },
+    } }
+  end
   enfants[#enfants + 1] = { type = "divider", color = "#FFFFFF33" }
   local c, cc = ecart(b.conduite, b.avant_conduite)
   local d, cd = ecart(b.confort, b.avant_confort)
@@ -193,6 +305,59 @@ local function preparer_bilan(nom, liste)
   montrer_bilan()
 end
 
+-- ------------------------------------------------------------------ progrès
+local function garder_record()
+  if sans_faute > record then
+    record = sans_faute
+    omsi.storage.set("record_sans_faute", record)
+  end
+end
+
+local function montrer_progres()
+  if not progres then ui.remove("progres"); return end
+  local enfants = { titre("Mes progrès", "trending_up") }
+  local n = #historique
+  if n == 0 then
+    enfants[2] = { type = "text", text = "Termine un trajet pour voir tes progrès ici.", color = GRIS }
+  else
+    local dix, avant, notes, conforts = {}, {}, {}, {}
+    local total, meilleur = 0, 0
+    for i, t in ipairs(historique) do
+      if i > n - 10 then dix[#dix + 1] = t elseif i > n - 20 then avant[#avant + 1] = t end
+      if i > n - 30 then notes[#notes + 1] = t.conduite; conforts[#conforts + 1] = t.confort end
+      total, meilleur = total + (t.km or 0), math.max(meilleur, t.conduite)
+    end
+    local function courbe(nom, valeurs, couleur)
+      if #valeurs < 2 then return end
+      enfants[#enfants + 1] = { type = "text", text = nom .. " : tes " .. #valeurs .. " derniers trajets", color = GRIS, size = 12 }
+      enfants[#enfants + 1] = { type = "chart", values = valeurs, min = 0, max = 100, height = 44, color = couleur, fill = true }
+    end
+    courbe("Conduite", notes, "#5AA9F2")
+    courbe("Confort", conforts, VERT)
+    local c, f = moyenne(dix, "conduite"), moyenne(dix, "confort")
+    enfants[#enfants + 1] = ligne("Conduite moyenne (10 derniers)", pourcent(c), couleur_note(c))
+    enfants[#enfants + 1] = ligne("Confort moyen (10 derniers)", pourcent(f), couleur_note(f))
+    if #avant > 0 then
+      local texte, couleur = ecart(c, moyenne(avant, "conduite"))
+      enfants[#enfants + 1] = ligne("Conduite, par rapport aux 10 d'avant", texte, couleur)
+    end
+    enfants[#enfants + 1] = ligne("Meilleure conduite", pourcent(meilleur), VERT)
+    enfants[#enfants + 1] = ligne("Distance notée", km_texte(total))
+    local pire, nombre = pire_erreur(dix)
+    if pire then
+      enfants[#enfants + 1] = { type = "box", color = ORANGE, children = {
+        { type = "text", text = string.format("À travailler : %s (%d fois sur %d trajet%s)",
+          pire[1]:lower(), math.floor(nombre), #dix, #dix > 1 and "s" or ""), color = BLANC, weight = "bold", size = 13 },
+        { type = "text", text = pire[3], color = GRIS, size = 13 },
+      } }
+    end
+  end
+  enfants[#enfants + 1] = ligne("Record sans erreur", km_texte(math.max(record, sans_faute)), VERT)
+  enfants[#enfants + 1] = { type = "button", id = "fermer", text = "Fermer", icon = "close", color = BLEU }
+  ui.set("progres", { anchor = "center", x = 0, y = 0, width = 400, background = NUIT, accent = BLEU,
+    grab = true, draggable = true, children = enfants })
+end
+
 omsi.on("trip_done", function(numero, fin, conduite, note_confort)
   local fini = trajet
   nouveau_trajet()
@@ -205,7 +370,9 @@ omsi.on("trip_done", function(numero, fin, conduite, note_confort)
   historique[#historique + 1] = fini
   while #historique > HISTORIQUE_MAX do table.remove(historique, 1) end
   omsi.storage.set("trajets", historique)
+  garder_record()
   omsi.storage.save()
+  montrer_progres()
   if not reglages.bilan then return end
   local dernier = numero >= #omsi.duty.trips()
   if dernier and #service > 1 then
@@ -262,6 +429,16 @@ omsi.on("frame", function(dt)
   local km = vitesse * dt / 3600
   trajet.km = trajet.km + km
   trajet.malus = math.max(0, trajet.malus - km / 30)
+  sans_faute = sans_faute + km
+
+  -- La jauge lisse les accélérations comme le jeu, puis redescend doucement pour rester lisible.
+  local travers, long = omsi.bus.acceleration()
+  if travers and long then
+    local poids, k = math.min(1, vitesse / 3.6), math.min(0.5, 10 * dt)
+    lisse_long = lisse_long + (long * poids - lisse_long) * k
+    lisse_travers = lisse_travers + (travers * poids - lisse_travers) * k
+    douceur = math.max(math.abs(lisse_long) / 5, math.abs(lisse_travers) / 3, douceur - dt * 0.8)
+  end
 
   if s.doors_open and vitesse > 3.6 then
     if not portes_signalees then
@@ -303,6 +480,11 @@ poser_touche()
 omsi.on("setting", function(cle, valeur)
   reglages[cle] = valeur
   if cle == "touche" then poser_touche() end
+  if cle == "coin" then       -- un nouveau coin : on repart de sa place normale
+    ui.remove("coach")
+    place, place_gardee = { dx = 0, dy = 0 }, { dx = 0, dy = 0 }
+    omsi.storage.set("place", place_gardee)
+  end
   if cle == "bilan" and not valeur then bilan = nil; ui.remove("bilan") end
   montrer_panneau()
 end)
@@ -311,12 +493,26 @@ omsi.on("ui_click", function(panneau, bouton)
   if panneau == "bilan" and bouton == "fermer" then
     bilan = nil
     ui.remove("bilan")
+  elseif panneau == "progres" and bouton == "fermer" then
+    progres = false
+    montrer_progres()
+  elseif panneau == "coach" and bouton == "progres" then
+    progres = not progres
+    montrer_progres()
+  elseif panneau == "coach" and bouton == "deplacer" then
+    commencer_deplacement()
+  elseif panneau == "coach" and bouton == "taille" then
+    reglages.compact = not reglages.compact
+    omsi.plugin.set_setting("compact", reglages.compact)
+    montrer_panneau()
   end
 end)
 
 if omsi.game.has("ui.set_menu_item") then
   ui.set_menu_item("reglages", "Coach Stalium : réglages", "settings")
+  ui.set_menu_item("progres", "Coach Stalium : mes progrès", "trending_up")
   omsi.on("menu_item", function(id)
+    if id == "progres" then progres = true; montrer_progres() end
     if id == "reglages" then
       omsi.plugin.show_settings(true)
       ui.focus(true)
@@ -327,3 +523,12 @@ end
 omsi.on("vehicle", function() pedale, bascules = 0, {}; montrer_panneau() end)
 omsi.every(0.5, montrer_panneau)
 omsi.every(1, function() if bilan then montrer_bilan() end end)
+omsi.every(5, function() garder_place(false) end)
+omsi.every(0.1, function()
+  if panneau_mis then ui.update("coach", "douceur", { value = math.min(1, douceur), color = couleur_douceur() }) end
+end)
+omsi.on("stop", function()
+  garder_place(false)
+  garder_record()
+  omsi.storage.save()
+end)

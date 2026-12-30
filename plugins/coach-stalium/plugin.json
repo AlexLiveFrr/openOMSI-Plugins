@@ -2,8 +2,8 @@
   "id": "coach-stalium",
   "name": "Coach de conduite Stalium",
   "author": "AlexLiveFrr",
-  "version": "1.0.0",
-  "description": "Live driving rating, warnings for harsh braking, fast bends, open doors and crashes, and a report at the end of each trip and duty. The interface is in French. Nothing is sent anywhere.",
+  "version": "1.1.0",
+  "description": "Live driving rating and smoothness gauge, warnings for harsh braking, fast bends, open doors and crashes, a report with a tip after each trip, and your progress over time. The interface is in French. Nothing is sent anywhere.",
   "license": "MIT",
   "tags": ["driving", "statistics", "duty"],
   "min_game": "0.3.0"
